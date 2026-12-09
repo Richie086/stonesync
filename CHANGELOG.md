@@ -4,6 +4,14 @@ All notable changes to this project are documented here, in [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- StoneBot never fills its own true eye or plays into small settled single-colour territory (unless it captures or saves a group in atari), and passes when no useful move is left, so two bots now finish a game by two consecutive passes (a 9x9 game takes roughly 60-110 moves).
+- `master` difficulty is now distinct from `hard`: it re-ranks its top candidates by the opponent's best reply (1-ply lookahead).
+- `StoneBot` accepts an optional `rng` for deterministic tests.
+
+### Added
+- `GoGame.enforce_move_limit()` ends and scores a game that runs past 3x board points of moves, so bot-vs-bot games always terminate.
+
 ### Fixed
 - `switch_side` and `kick_player` no longer crash the player's WebSocket (`room.clients` -> `room.connections`).
 - `reset` now broadcasts the new game state to every client; observers can no longer reset.
