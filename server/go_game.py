@@ -119,6 +119,7 @@ class GoGame:
         self.current_player: str = 'B'
         self.captures: Dict[str, int] = {'B': 0, 'W': 0}
         self.pass_count: int = 0
+        self.ended_by_move_limit: bool = False
         self.game_over: bool = False
         self.winner: Optional[str] = None
         self.win_reason: Optional[str] = None  # 'score', 'timeout', 'resignation'

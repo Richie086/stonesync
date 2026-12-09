@@ -106,12 +106,13 @@ class StoneBot:
                     return True
         return False
 
-    def score_moves(self, game: GoGame, color: str) -> List[Tuple[float, Move]]:
-        """Heuristic score for every candidate move of `color` (no noise). Empty list = pass."""
+    def score_moves(self, game: GoGame, color: str, allow_settled: bool = False) -> List[Tuple[float, Move]]:
+        """Heuristic score for every candidate move of `color` (no noise). Empty list = pass.
+        `allow_settled` lets moves inside settled territory through (used when passing would lose)."""
         legal = game.get_legal_moves(color)
         if not legal:
             return []
-        settled = self._settled_points(game)
+        settled = set() if allow_settled else self._settled_points(game)
         size = game.board_size
         mid = (size - 1) / 2
         scored: List[Tuple[float, Move]] = []
@@ -159,6 +160,17 @@ class StoneBot:
             ranked.append((score - MASTER_REPLY_WEIGHT * best_reply, (r, c)))
         return ranked or top
 
+    def _passing_would_lose(self, game: GoGame) -> bool:
+        """True if the opponent has just passed and our passing would end the game with a loss."""
+        if game.pass_count < 1:
+            return False
+        sim = copy.deepcopy(game)
+        try:
+            sim.pass_turn(self.color)
+        except ValueError:
+            return False
+        return sim.game_over and sim.winner not in (self.color, 'Draw')
+
     # ------------------------------------------------------------------ API
     def select_move(self, game: GoGame) -> Optional[Move]:
         """Select best move (row, col) for self.color according to self.difficulty.
@@ -167,6 +179,9 @@ class StoneBot:
             return None
 
         scored = self.score_moves(game, self.color)
+        if not scored and self._passing_would_lose(game):
+            # The opponent just passed and we are behind: keep playing rather than end the game.
+            scored = self.score_moves(game, self.color, allow_settled=True)
         if not scored:
             return None  # nothing worth playing: pass
 

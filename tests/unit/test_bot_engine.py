@@ -6,13 +6,14 @@ from server.agents.bot import StoneBot
 
 
 def board(game, rows):
-    """Fill game.grid from strings: 'B', 'W', '.'; bottom-pad with empties."""
+    """Fill the top-left of game.grid from strings of 'B', 'W', '.'; other points stay empty."""
     for r, row in enumerate(rows):
         for c, ch in enumerate(row):
             game.grid[r][c] = None if ch == '.' else ch
 
 
-def play_game(black, white, size=9, seed=0, max_plies=None):
+def play_game(black, white, size=9, use_cap=False):
+    """Play bot vs bot. By default the move cap is NOT applied, so a pass-based ending is required."""
     game = GoGame(board_size=size)
     bots = {'B': black, 'W': white}
     plies = 0
@@ -24,8 +25,9 @@ def play_game(black, white, size=9, seed=0, max_plies=None):
         else:
             game.place_stone(mv[0], mv[1], bot.color)
         plies += 1
-        game.enforce_move_limit()
-        assert plies < 4 * size * size * 4, "game did not terminate"
+        if use_cap:
+            game.enforce_move_limit()
+        assert plies < 3 * size * size + 20, "game did not end by passes within the move-cap budget"
     return game, plies
 
 
@@ -83,8 +85,9 @@ def test_opening_on_empty_board_is_not_a_pass():
 
 def test_move_limit_ends_and_scores_game():
     g = GoGame(board_size=9)
+    assert g.ended_by_move_limit is False
     g.history.extend([()] * (3 * 81 + 1))
-    assert g.enforce_move_limit() is True
+    assert g.enforce_move_limit() is True and g.ended_by_move_limit is True
     assert g.game_over and g.winner in ('B', 'W', 'Draw') and g.final_score
     assert g.enforce_move_limit() is False
 
@@ -95,15 +98,59 @@ def test_bot_vs_bot_9x9_terminates_for_every_difficulty_pair():
         game, plies = play_game(StoneBot('B', b, rng=random.Random(i)),
                                 StoneBot('W', w, rng=random.Random(100 + i)))
         assert game.game_over and game.winner in ('B', 'W', 'Draw')
+        assert not game.ended_by_move_limit, f"{b} v {w} needed the move cap"
 
 
-def test_games_normally_end_by_passes_not_the_move_cap():
-    ended_by_cap = 0
+def test_games_end_by_passes_in_a_sensible_number_of_moves():
     for seed in range(4):
-        game, _ = play_game(StoneBot('B', 'hard', rng=random.Random(seed)),
-                            StoneBot('W', 'hard', rng=random.Random(50 + seed)))
-        ended_by_cap += getattr(game, 'ended_by_move_limit', False)
-    assert ended_by_cap <= 1
+        game, plies = play_game(StoneBot('B', 'hard', rng=random.Random(seed)),
+                                StoneBot('W', 'hard', rng=random.Random(50 + seed)))
+        assert not game.ended_by_move_limit
+        assert 30 <= plies <= 150, plies
+
+
+def test_only_legal_moves_are_own_eyes_means_pass():
+    g = GoGame(board_size=9)
+    for r in range(9):
+        for c in range(9):
+            g.grid[r][c] = 'B'
+    for r, c in [(0, 0), (0, 2)]:
+        g.grid[r][c] = None
+    for r, c in [(0, 1), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)]:
+        g.grid[r][c] = 'W'
+    g.current_player = 'W'
+    assert sorted(g.get_legal_moves('W')) == [(0, 0), (0, 2)]
+    assert StoneBot('W', 'hard', rng=random.Random(0)).select_move(g) is None
+
+
+def _settled_board(komi):
+    g = GoGame(board_size=9, komi=komi)
+    for r in range(9):
+        for c in range(9):
+            g.grid[r][c] = 'B'
+    for r, c in [(0, 0), (0, 1), (1, 0)]:
+        g.grid[r][c] = None
+    g.current_player = 'W'
+    return g
+
+
+def test_bot_keeps_playing_when_opponent_passed_and_passing_loses():
+    g = _settled_board(komi=0.5)       # Black 3 points of territory vs White 0.5
+    g.pass_count = 1                   # Black just passed
+    mv = StoneBot('W', 'hard', rng=random.Random(0)).select_move(g)
+    assert mv in [(0, 0), (0, 1), (1, 0)]
+
+
+def test_bot_passes_when_opponent_passed_and_it_is_winning():
+    g = _settled_board(komi=6.5)       # White wins on komi
+    g.pass_count = 1
+    assert StoneBot('W', 'hard', rng=random.Random(0)).select_move(g) is None
+
+
+def test_bot_passes_when_behind_but_opponent_has_not_passed():
+    g = _settled_board(komi=0.5)
+    assert g.pass_count == 0
+    assert StoneBot('W', 'hard', rng=random.Random(0)).select_move(g) is None
 
 
 def test_master_beats_easy_over_seeded_games():
