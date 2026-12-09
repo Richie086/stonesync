@@ -119,6 +119,7 @@ class GoGame:
         self.current_player: str = 'B'
         self.captures: Dict[str, int] = {'B': 0, 'W': 0}
         self.pass_count: int = 0
+        self.ended_by_move_limit: bool = False
         self.game_over: bool = False
         self.winner: Optional[str] = None
         self.win_reason: Optional[str] = None  # 'score', 'timeout', 'resignation'
@@ -406,6 +407,18 @@ class GoGame:
             self.calculate_score()
 
         return {'game_over': self.game_over}
+
+    def enforce_move_limit(self, factor: float = 3.0) -> bool:
+        """End and score the game once it has run past `factor` x board points of
+        moves/passes, so a bot-vs-bot game always terminates. Returns True if it ended."""
+        if self.game_over:
+            return False
+        if len(self.history) <= int(factor * self.board_size * self.board_size):
+            return False
+        self.game_over = True
+        self.calculate_score()
+        self.ended_by_move_limit = True
+        return True
 
     def resign(self, player: str):
         if self.game_over:
