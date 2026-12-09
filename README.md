@@ -115,6 +115,8 @@ docker run -d --name stonesync --restart unless-stopped \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
   --memory 256m --pids-limit 128 -p 127.0.0.1:8080:8080 stonesync
 ```
+Check a running instance (local or behind a proxy) with `python3 scripts/smoke_two_clients.py https://host` (needs the `websockets` package): it plays two clients through a fresh room and exits non-zero on any failure.
+
 There is no login: anyone who can reach the port can create and join rooms, so keep it on the LAN. Rooms live in memory, so a restart ends every game. Bump the base image by pulling `python:3.11-slim-bookworm` and updating the tag and digest in the `Dockerfile` together.
 
 #### ⚡ Docker Compose Watch Hot-Reloading (`docker-compose.yml`)

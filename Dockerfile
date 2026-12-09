@@ -8,6 +8,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Unprivileged user with a fixed uid so a read-only container and volume permissions are predictable.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin stonesync
+
 # Dependencies first so they cache; pytest is a dev-only dependency.
 COPY requirements.txt .
 RUN grep -vi '^pytest' requirements.txt > /tmp/runtime-requirements.txt \
@@ -18,9 +21,6 @@ RUN grep -vi '^pytest' requirements.txt > /tmp/runtime-requirements.txt \
 COPY server ./server
 COPY frontend ./frontend
 COPY scripts/gen_sounds.py ./scripts/gen_sounds.py
-
-# Unprivileged user with a fixed uid so a read-only container and volume permissions are predictable.
-RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin stonesync
 USER 10001:10001
 
 EXPOSE 8080
@@ -28,5 +28,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/go', timeout=3)"]
 
-# Bind address is set by the deployment; compose publishes the port on 127.0.0.1 only.
+# Binds all interfaces inside the container; the deployment decides who can reach it
+# (e.g. `docker run -p 127.0.0.1:8080:8080`). The repo's docker-compose.yml publishes on all interfaces.
 CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "8080"]
