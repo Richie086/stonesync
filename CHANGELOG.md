@@ -4,6 +4,12 @@ All notable changes to this project are documented here, in [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- Container image hardened: digest-pinned base, non-root user (uid 10001), only `server/`, `frontend/` and `scripts/gen_sounds.py` copied, dev dependencies left out, a healthcheck, and a `.dockerignore`. Verified running with `--read-only`, `--cap-drop ALL` and `no-new-privileges`.
+
+### Added
+- `scripts/smoke_two_clients.py`: a two-client WebSocket smoke test for any running instance (move, refusals, switch_side, reset, kick).
+
 ### Fixed
 - `switch_side` and `kick_player` no longer crash the player's WebSocket (`room.clients` -> `room.connections`).
 - `reset` now broadcasts the new game state to every client; observers can no longer reset.
