@@ -4,6 +4,9 @@ All notable changes to this project are documented here, in [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- Container image hardened: digest-pinned base, non-root user (uid 10001), only `server/`, `frontend/` and `scripts/gen_sounds.py` copied, dev dependencies left out, a healthcheck, and a `.dockerignore`. Verified running with `--read-only`, `--cap-drop ALL` and `no-new-privileges`.
+
 ### Fixed
 - `switch_side` and `kick_player` no longer crash the player's WebSocket (`room.clients` -> `room.connections`).
 - `reset` now broadcasts the new game state to every client; observers can no longer reset.

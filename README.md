@@ -106,6 +106,17 @@ docker compose watch
 # Open in browser: http://localhost:8080/go
 ```
 
+#### 🔒 Running the hardened image (LAN / Proxmox)
+The image runs as an unprivileged user (uid 10001), has no dev dependencies, and is built from a digest-pinned base. Run it with a read-only filesystem and no capabilities, published on loopback behind a reverse proxy (WebSockets must be proxied):
+
+```bash
+docker build -t stonesync .
+docker run -d --name stonesync --restart unless-stopped \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  --memory 256m --pids-limit 128 -p 127.0.0.1:8080:8080 stonesync
+```
+There is no login: anyone who can reach the port can create and join rooms, so keep it on the LAN. Rooms live in memory, so a restart ends every game. Bump the base image by pulling `python:3.11-slim-bookworm` and updating the tag and digest in the `Dockerfile` together.
+
 #### ⚡ Docker Compose Watch Hot-Reloading (`docker-compose.yml`)
 The `develop.watch` section enables automated live development:
 - **Frontend Changes (`./frontend`)**: Real-time sync to `/app/frontend` (no container restart required).
