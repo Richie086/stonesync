@@ -145,3 +145,39 @@ def test_move_errors_keep_connection_usable():
         await send(mgr, b, room, "guest2", action="move", r=0, c=0)   # still works
         assert len(room.game.history) == base + 2
     run(go())
+
+
+def test_joiner_url_mode_cannot_change_existing_room():
+    async def go():
+        mgr, room, a, b = await two_players()
+        c = FakeWS()
+        await mgr.connect_client(c, "r", "evil99", is_solo=True, is_debug=True, is_ai=True)
+        assert not room.is_debug and not room.is_solo and not room.is_ai
+        assert "bot_stonebot" not in room.players
+        base = len(room.game.history)
+        await send(mgr, c, room, "evil99", action="move", r=0, c=0)
+        assert c.errors() and len(room.game.history) == base
+        for act in (dict(action="declare_winner", winner="B"),
+                    dict(action="kick_player", target_player_id="host01"),
+                    dict(action="manual_score_override", b_score=1, w_score=0),
+                    dict(action="pause_clock")):
+            c.sent.clear()
+            await send(mgr, c, room, "evil99", **act)
+            assert c.errors(), act
+        assert not room.game.game_over and "host01" in room.players and not room.is_paused
+    run(go())
+
+
+def test_solo_room_play_both_sides_is_host_only():
+    async def go():
+        mgr = RoomManager()
+        h, g = FakeWS(), FakeWS()
+        room, _ = await mgr.connect_client(h, "s", "host01", board_size=9, is_solo=True)
+        await mgr.connect_client(g, "s", "guest2", board_size=9)
+        base = len(room.game.history)
+        await send(mgr, h, room, "host01", action="move", r=4, c=4)
+        await send(mgr, h, room, "host01", action="move", r=0, c=0)  # host plays both colours
+        assert len(room.game.history) == base + 2
+        await send(mgr, g, room, "guest2", action="move", r=1, c=1)  # guest gets no such power
+        assert g.errors() and len(room.game.history) == base + 2
+    run(go())

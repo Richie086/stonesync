@@ -264,20 +264,8 @@ class RoomManager:
             fischer_increment_sec=fischer_increment_sec,
             ai_difficulty=ai_difficulty
         )
-        if is_solo or is_debug:
-            room.is_solo = True
-        if is_debug:
-            room.is_debug = True
-        if is_ai:
-            room.is_ai = True
-            room.ai_difficulty = ai_difficulty.lower()
-            if "bot_stonebot" not in room.players:
-                room.players["bot_stonebot"] = "W"
-                room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
-                room.bot = StoneBot(color="W", difficulty=room.ai_difficulty)
-            elif room.bot:
-                room.bot.difficulty = room.ai_difficulty
-                room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
+        # Solo/debug/AI mode is fixed when the room is created (Room.__init__).
+        # Never let a later joiner's URL parameters change an existing room.
 
         async with room.lock:
             role = room.register_player(player_id, name=player_name)
@@ -307,11 +295,12 @@ class RoomManager:
         action = data.get("action")
         async with room.lock:
             role = room.players.get(player_id, 'observer')
-            if room.is_solo or room.is_debug:
+            # Play-both-sides applies to the host only, never to other occupants.
+            if (room.is_solo or room.is_debug) and player_id == room.host_id:
                 role = room.game.current_player
 
             host_only = ("pause_clock", "kick_player", "declare_winner", "set_room_privacy", "manual_score_override")
-            if action in host_only and not (player_id == room.host_id or room.is_debug):
+            if action in host_only and player_id != room.host_id:
                 await websocket.send_text(json.dumps({"type": "error", "message": "Only the room host can do that"}))
                 return
 
@@ -407,14 +396,14 @@ class RoomManager:
 
             elif action == "pause_clock":
 
-                if player_id == room.host_id or room.is_debug:
+                if player_id == room.host_id:
                     room.is_paused = not room.is_paused
                     state = room.get_state_payload()
                     state["last_action"] = {"action": "pause_clock", "is_paused": room.is_paused}
                     await room.broadcast(state)
 
             elif action == "kick_player":
-                if player_id == room.host_id or room.is_debug:
+                if player_id == room.host_id:
                     target_pid = data.get("target_player_id")
                     if target_pid == player_id or target_pid == "bot_stonebot":
                         await websocket.send_text(json.dumps({"type": "error", "message": "Cannot kick this player"}))
@@ -434,7 +423,7 @@ class RoomManager:
                     await room.broadcast(state)
 
             elif action == "declare_winner":
-                if player_id == room.host_id or room.is_debug:
+                if player_id == room.host_id:
                     winner = data.get("winner", "Draw")
                     room.game.game_over = True
                     room.game.winner = winner
@@ -444,7 +433,7 @@ class RoomManager:
                     await room.broadcast(state)
 
             elif action == "set_room_privacy":
-                if player_id == room.host_id or room.is_debug:
+                if player_id == room.host_id:
                     pwd = data.get("password")
                     room.password = pwd if pwd else None
                     room.is_private = bool(pwd) or data.get("is_private", False)
@@ -453,7 +442,7 @@ class RoomManager:
                     await room.broadcast(state)
 
             elif action == "manual_score_override":
-                if player_id == room.host_id or room.is_debug:
+                if player_id == room.host_id:
                     try:
                         b_score = float(data.get("b_score", 0.0))
                         w_score = float(data.get("w_score", 0.0))
