@@ -220,13 +220,6 @@ class RoomManager:
                 fischer_increment_sec=fischer_increment_sec,
                 ai_difficulty=ai_difficulty
             )
-        else:
-            room = self.rooms[room_id]
-            if ai_difficulty:
-                room.ai_difficulty = ai_difficulty.lower()
-                if room.bot:
-                    room.bot.difficulty = room.ai_difficulty
-                    room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
         return self.rooms[room_id]
 
     async def connect_client(
@@ -270,6 +263,11 @@ class RoomManager:
         async with room.lock:
             role = room.register_player(player_id, name=player_name)
             room.connections[websocket] = player_id
+            # Only the host may retune an existing room's bot difficulty.
+            if player_id == room.host_id and room.bot and ai_difficulty:
+                room.ai_difficulty = ai_difficulty.lower()
+                room.bot.difficulty = room.ai_difficulty
+                room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
             
         sync_payload = room.get_state_payload()
         sync_payload["your_role"] = role
@@ -352,6 +350,9 @@ class RoomManager:
                         st["your_role"] = room.game.current_player
                         await client_ws.send_text(json.dumps(st))
                 elif requested in ("B", "W"):
+                    if player_id not in room.players:
+                        await websocket.send_text(json.dumps({"type": "error", "message": "Only seated players can switch sides"}))
+                        return
                     room.is_debug = False
                     new_role = room.register_player(player_id, preferred_color=requested)
                     for client_ws, pid in list(room.connections.items()):
@@ -408,16 +409,21 @@ class RoomManager:
                     if target_pid == player_id or target_pid == "bot_stonebot":
                         await websocket.send_text(json.dumps({"type": "error", "message": "Cannot kick this player"}))
                         return
-                    if target_pid in room.players:
-                        del room.players[target_pid]
-                    for client_ws, pid in list(room.connections.items()):
-                        if pid == target_pid:
-                            try:
-                                await client_ws.send_text(json.dumps({"type": "kicked", "message": "You have been kicked by the room admin."}))
-                                await client_ws.close()
-                            except Exception:
-                                pass
-                            room.connections.pop(client_ws, None)
+                    target_sockets = [ws for ws, pid in room.connections.items() if pid == target_pid]
+                    if target_pid not in room.players and not target_sockets:
+                        await websocket.send_text(json.dumps({"type": "error", "message": "No such player in this room"}))
+                        return
+                    room.players.pop(target_pid, None)
+                    for client_ws in target_sockets:
+                        try:
+                            await client_ws.send_text(json.dumps({"type": "kicked", "message": "You have been kicked by the room admin."}))
+                        except Exception:
+                            pass
+                        try:
+                            await client_ws.close()
+                        except Exception:
+                            pass
+                        room.connections.pop(client_ws, None)
                     state = room.get_state_payload()
                     state["last_action"] = {"action": "kick_player", "target": target_pid}
                     await room.broadcast(state)

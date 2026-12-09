@@ -181,3 +181,66 @@ def test_solo_room_play_both_sides_is_host_only():
         await send(mgr, g, room, "guest2", action="move", r=1, c=1)  # guest gets no such power
         assert g.errors() and len(room.game.history) == base + 2
     run(go())
+
+
+def test_observer_cannot_steal_a_seat_via_switch_side():
+    async def go():
+        mgr, room, a, b = await two_players()
+        c = FakeWS()
+        await mgr.connect_client(c, "r", "watch3", board_size=9)
+        await send(mgr, c, room, "watch3", action="switch_side", color="W")
+        assert c.errors()
+        assert room.players == {"host01": "B", "guest2": "W"}
+    run(go())
+
+
+def test_seated_players_can_still_swap_colors():
+    async def go():
+        mgr, room, a, b = await two_players()
+        await send(mgr, b, room, "guest2", action="switch_side", color="B")
+        assert not b.errors() and room.players == {"host01": "W", "guest2": "B"}
+    run(go())
+
+
+def test_joiner_cannot_change_ai_difficulty_but_host_can():
+    async def go():
+        mgr = RoomManager()
+        h, g = FakeWS(), FakeWS()
+        room, _ = await mgr.connect_client(h, "ai", "host01", board_size=9, is_ai=True, ai_difficulty="easy")
+        assert room.bot.difficulty == "easy"
+        await mgr.connect_client(g, "ai", "guest2", board_size=9, ai_difficulty="hard")
+        assert room.ai_difficulty == "easy" and room.bot.difficulty == "easy"
+        await mgr.connect_client(FakeWS(), "ai", "host01", board_size=9, ai_difficulty="hard")
+        assert room.ai_difficulty == "hard" and room.bot.difficulty == "hard"
+    run(go())
+
+
+def test_kick_unknown_player_returns_error_without_broadcast():
+    async def go():
+        mgr, room, a, b = await two_players()
+        n = len(b.sent)
+        await send(mgr, a, room, "host01", action="kick_player", target_player_id="nobody")
+        assert a.errors() and len(b.sent) == n
+    run(go())
+
+
+def test_kick_closes_socket_even_if_notice_fails_and_other_player_survives():
+    async def go():
+        mgr, room, a, b = await two_players()
+
+        async def boom(_):
+            raise RuntimeError("socket already gone")
+        b.send_text = boom
+        await send(mgr, a, room, "host01", action="kick_player", target_player_id="guest2")
+        assert b.closed and b not in room.connections and a in room.connections
+        await send(mgr, a, room, "host01", action="move", r=4, c=4)   # kicker still plays
+        assert not a.errors()
+    run(go())
+
+
+def test_non_host_cannot_set_privacy():
+    async def go():
+        mgr, room, a, b = await two_players()
+        await send(mgr, b, room, "guest2", action="set_room_privacy", password="lockout")
+        assert b.errors() and room.password is None and not room.is_private
+    run(go())
