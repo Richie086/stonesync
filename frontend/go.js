@@ -788,7 +788,7 @@
     if (byoyomiPeriodsInput) currentByoPeriods = parseInt(byoyomiPeriodsInput.value, 10) || 3;
 
     updateUrlAndControls();
-    connectWebSocket();
+    connectWebSocket(true);
   });
 
   // --- 6. Toast Notification Helper ---
@@ -841,7 +841,10 @@
   currentGameState = createDefaultGameState(currentBoardSize, currentKomi, currentHandicap);
 
   // --- 7. WebSocket Connection ---
-  function connectWebSocket() {
+  let pendingApplyMode = false;
+
+  function connectWebSocket(applyMode = false) {
+    if (applyMode) pendingApplyMode = true;
     if (socket) {
       socket.close();
       socket = null;
@@ -851,7 +854,7 @@
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const mainTimeSec = currentMainTimeMin * 60;
     const playerName = getPlayerName();
-    const wsUrl = `${wsProtocol}//${host}/ws/go/${encodeURIComponent(currentRoomId)}?player_id=${encodeURIComponent(playerId)}&player_name=${encodeURIComponent(playerName)}&mode=${currentMode}&ai_difficulty=${encodeURIComponent(currentAiDifficulty)}&board_size=${currentBoardSize}&handicap=${currentHandicap}&komi=${currentKomi}&time_control=${currentTc}&main_time_sec=${mainTimeSec}&byoyomi_periods=${currentByoPeriods}&byoyomi_time_sec=${currentByoTimeSec}`;
+    const wsUrl = `${wsProtocol}//${host}/ws/go/${encodeURIComponent(currentRoomId)}?player_id=${encodeURIComponent(playerId)}&player_name=${encodeURIComponent(playerName)}&mode=${currentMode}&ai_difficulty=${encodeURIComponent(currentAiDifficulty)}&board_size=${currentBoardSize}&handicap=${currentHandicap}&komi=${currentKomi}&time_control=${currentTc}&main_time_sec=${mainTimeSec}&byoyomi_periods=${currentByoPeriods}&byoyomi_time_sec=${currentByoTimeSec}&apply_mode=${pendingApplyMode ? 'true' : 'false'}`;
 
     try {
       socket = new WebSocket(wsUrl);
@@ -863,6 +866,7 @@
 
     socket.onopen = () => {
       console.log('Connected to StoneSync Room:', currentRoomId);
+      pendingApplyMode = false;
       const name = getPlayerName();
       if (name) {
         socket.send(JSON.stringify({ action: 'set_name', name: name }));

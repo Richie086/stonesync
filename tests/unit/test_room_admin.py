@@ -53,10 +53,10 @@ def test_switch_side_reassigns_players_without_disconnect():
     ws_host = DummyWebSocket()
     ws_guest = DummyWebSocket()
 
-    room.register_player("host_user_1", preferred_color="B")
-    room.register_player("guest_user_2", preferred_color="W")
     room.connections[ws_host] = "host_user_1"
     room.connections[ws_guest] = "guest_user_2"
+    room.register_player("host_user_1", preferred_color="B")
+    room.register_player("guest_user_2", preferred_color="W")
 
     _run(manager.handle_message(
         ws_host,
@@ -77,10 +77,10 @@ def test_kick_player_notifies_target_and_broadcasts_state():
     ws_host = DummyWebSocket()
     ws_guest = DummyWebSocket()
 
-    room.register_player("host_user_1", preferred_color="B")
-    room.register_player("guest_user_2", preferred_color="W")
     room.connections[ws_host] = "host_user_1"
     room.connections[ws_guest] = "guest_user_2"
+    room.register_player("host_user_1", preferred_color="B")
+    room.register_player("guest_user_2", preferred_color="W")
 
     _run(manager.handle_message(
         ws_host,
@@ -103,10 +103,10 @@ def test_reset_action_broadcasts_updated_state():
     ws_host = DummyWebSocket()
     ws_guest = DummyWebSocket()
 
-    room.register_player("host_user_1", preferred_color="B")
-    room.register_player("guest_user_2", preferred_color="W")
     room.connections[ws_host] = "host_user_1"
     room.connections[ws_guest] = "guest_user_2"
+    room.register_player("host_user_1", preferred_color="B")
+    room.register_player("guest_user_2", preferred_color="W")
 
     _run(manager.handle_message(
         ws_host,
