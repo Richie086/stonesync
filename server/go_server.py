@@ -163,10 +163,15 @@ class Room:
                 self.players.pop(pid, None)
 
     def reseat_connected_players(self):
-        """Give still-connected humans a seat when one is free."""
-        for pid in list(dict.fromkeys(self.connections.values())):
-            if pid not in self.players:
-                self.register_player(pid)
+        """Give still-connected humans a seat when one is free.
+
+        Players who already held a seat are restored before later spectators.
+        """
+        connected = list(dict.fromkeys(self.connections.values()))
+        prior = [pid for pid in connected if pid not in self.players and pid in self.last_roles]
+        others = [pid for pid in connected if pid not in self.players and pid not in prior]
+        for pid in prior + others:
+            self.register_player(pid)
 
     def _remember_role(self, player_id: str, role: str) -> str:
         if role in ("B", "W"):
@@ -183,8 +188,10 @@ class Room:
         if not self.host_id:
             self.host_id = player_id
 
-        # Keep this player's seat during reconnect, but free abandoned seats.
-        self.release_disconnected_seats(keep_player_id=player_id)
+        # Only a new arrival should claim a seat reserved for a disconnected player.
+        # A seated player switching sides must not drop the opponent's reservation.
+        if player_id not in self.players:
+            self.release_disconnected_seats(keep_player_id=player_id)
 
         if preferred_color in ('B', 'W'):
             other_occupant = None

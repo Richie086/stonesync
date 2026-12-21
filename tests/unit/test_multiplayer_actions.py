@@ -337,3 +337,32 @@ def test_switching_back_to_online_reseats_connected_opponent():
         assert room.players.get("guest2") in ("B", "W")
         assert b in room.connections
     run(go())
+
+
+def test_switch_side_keeps_disconnected_opponent_reservation():
+    async def go():
+        mgr, room, a, b = await two_players()
+        await mgr.disconnect_client(b, room)
+        assert room.players.get("guest2") == "W"
+        await send(mgr, a, room, "host01", action="switch_side", color="B")
+        assert room.players.get("guest2") == "W"
+        b2 = FakeWS()
+        _, role = await mgr.connect_client(b2, "r", "guest2", board_size=9)
+        assert role == "W"
+    run(go())
+
+
+def test_reseat_prefers_returning_opponent_over_earlier_spectator():
+    async def go():
+        mgr, room, a, b = await two_players()
+        spectator = FakeWS()
+        await mgr.connect_client(spectator, "r", "watch3", board_size=9)
+        await mgr.connect_client(a, "r", "host01", board_size=9, is_ai=True, apply_mode=True)
+        await mgr.disconnect_client(b, room)
+        b2 = FakeWS()
+        await mgr.connect_client(b2, "r", "guest2", board_size=9)
+        await mgr.connect_client(a, "r", "host01", board_size=9, apply_mode=True)
+        assert not room.is_ai
+        assert room.players.get("guest2") in ("B", "W")
+        assert "watch3" not in room.players
+    run(go())
