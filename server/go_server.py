@@ -68,6 +68,85 @@ class Room:
         else:
             self.bot = None
 
+    def sync_bot_color(self):
+        """Keep StoneBot aligned with the seat stored in players."""
+        if not self.is_ai or not self.bot:
+            return
+        bot_color = self.players.get("bot_stonebot")
+        if bot_color in ("B", "W"):
+            self.bot.color = bot_color
+
+    def seat_ai_opponent(self, human_id: str):
+        """Seat StoneBot opposite the human player."""
+        human_color = self.players.get(human_id)
+        if human_color not in ("B", "W"):
+            human_color = "B"
+            self.players[human_id] = "B"
+        bot_color = "W" if human_color == "B" else "B"
+        self.players["bot_stonebot"] = bot_color
+        self.player_names["bot_stonebot"] = f"StoneBot ({self.ai_difficulty.capitalize()})"
+        if self.bot:
+            self.bot.color = bot_color
+            self.bot.difficulty = self.ai_difficulty
+        else:
+            self.bot = StoneBot(color=bot_color, difficulty=self.ai_difficulty)
+
+    def apply_host_mode(
+        self,
+        host_id: str,
+        is_solo: bool = False,
+        is_ai: bool = False,
+        is_debug: bool = False,
+        ai_difficulty: Optional[str] = None,
+    ) -> bool:
+        """Let the host start a new game in the requested mode. Returns True if the mode changed."""
+        if ai_difficulty:
+            self.ai_difficulty = ai_difficulty.lower()
+
+        new_debug = bool(is_debug)
+        new_solo = bool(is_solo or is_debug)
+        new_ai = bool(is_ai) and not new_solo
+        changed = (self.is_solo, self.is_ai, self.is_debug) != (new_solo, new_ai, new_debug)
+
+        if not changed:
+            if self.is_ai:
+                if self.bot:
+                    self.bot.difficulty = self.ai_difficulty
+                    self.player_names["bot_stonebot"] = f"StoneBot ({self.ai_difficulty.capitalize()})"
+                self.sync_bot_color()
+            return False
+
+        self.is_solo = new_solo
+        self.is_ai = new_ai
+        self.is_debug = new_debug
+
+        for pid in list(self.players):
+            if pid != host_id and pid != "bot_stonebot":
+                self.players.pop(pid, None)
+
+        if self.is_ai:
+            self.seat_ai_opponent(host_id)
+        else:
+            self.players.pop("bot_stonebot", None)
+            self.player_names.pop("bot_stonebot", None)
+            self.bot = None
+            if self.players.get(host_id) not in ("B", "W"):
+                self.players[host_id] = "B"
+
+        self.game.reset(
+            board_size=self.game.board_size,
+            komi=self.game.komi,
+            handicap=self.game.handicap,
+            time_control=self.game.time_control,
+            main_time_sec=self.game.main_time_sec,
+            byoyomi_periods=self.game.byoyomi_periods,
+            byoyomi_time_sec=self.game.byoyomi_time_sec,
+            fischer_increment_sec=self.game.fischer_increment_sec,
+        )
+        self._cached_eval = None
+        self._cached_eval_move_count = -1
+        return True
+
     def register_player(self, player_id: str, preferred_color: Optional[str] = None, name: Optional[str] = None) -> str:
         """Assign role ('B', 'W', or 'observer') to player_id, swapping roles if necessary."""
         if name:
@@ -156,12 +235,19 @@ class Room:
                 logger.warning(f"Error broadcasting to client: {e}")
                 disconnected.append(ws)
         for ws in disconnected:
-            self.connections.pop(ws, None)
+            player_id = self.connections.pop(ws, None)
+            if (
+                player_id
+                and player_id != "bot_stonebot"
+                and player_id not in self.connections.values()
+            ):
+                self.players.pop(player_id, None)
 
     async def trigger_ai_turn_if_needed(self):
         if not self.is_ai or not self.bot or self.game.game_over:
             return
 
+        self.sync_bot_color()
         if self.game.current_player == self.bot.color:
             await asyncio.sleep(0.3)  # Brief pause for human realism
             move = self.bot.select_move(self.game)
@@ -257,18 +343,22 @@ class RoomManager:
             fischer_increment_sec=fischer_increment_sec,
             ai_difficulty=ai_difficulty
         )
-        # Solo/debug/AI mode is fixed when the room is created (Room.__init__).
-        # Never let a later joiner's URL parameters change an existing room.
+        # Joiners cannot change an existing room's mode. The host can, so
+        # starting "vs AI" on the default room actually seats StoneBot.
 
         async with room.lock:
             role = room.register_player(player_id, name=player_name)
             room.connections[websocket] = player_id
-            # Only the host may retune an existing room's bot difficulty.
-            if player_id == room.host_id and room.bot and ai_difficulty:
-                room.ai_difficulty = ai_difficulty.lower()
-                room.bot.difficulty = room.ai_difficulty
-                room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
-            
+            if player_id == room.host_id:
+                room.apply_host_mode(
+                    host_id=player_id,
+                    is_solo=is_solo,
+                    is_ai=is_ai,
+                    is_debug=is_debug,
+                    ai_difficulty=ai_difficulty,
+                )
+                role = room.players.get(player_id, role)
+
         sync_payload = room.get_state_payload()
         sync_payload["your_role"] = role
         sync_payload["your_player_id"] = player_id
@@ -280,7 +370,13 @@ class RoomManager:
 
     async def disconnect_client(self, websocket: WebSocket, room: Room):
         async with room.lock:
-            room.connections.pop(websocket, None)
+            player_id = room.connections.pop(websocket, None)
+            if (
+                player_id
+                and player_id != "bot_stonebot"
+                and player_id not in room.connections.values()
+            ):
+                room.players.pop(player_id, None)
             await room.broadcast(room.get_state_payload())
 
     async def handle_message(self, websocket: WebSocket, room: Room, player_id: str, raw_text: str):
@@ -355,11 +451,14 @@ class RoomManager:
                         return
                     room.is_debug = False
                     new_role = room.register_player(player_id, preferred_color=requested)
+                    if room.is_ai:
+                        room.seat_ai_opponent(player_id)
                     for client_ws, pid in list(room.connections.items()):
                         client_role = room.players.get(pid, 'observer')
                         st = room.get_state_payload()
                         st["your_role"] = client_role
                         await client_ws.send_text(json.dumps(st))
+                    await room.trigger_ai_turn_if_needed()
                 else:
                     await websocket.send_text(json.dumps({"type": "error", "message": "Invalid color; expected B, W or both"}))
 
