@@ -289,27 +289,34 @@ class Room:
             self.connections.pop(ws, None)
 
     async def trigger_ai_turn_if_needed(self):
-        if not self.is_ai or not self.bot or self.game.game_over:
+        bot = self.bot
+        if not self.is_ai or not bot or self.game.game_over:
             return
 
         self.sync_bot_color()
-        if self.game.current_player == self.bot.color:
+        bot_color = bot.color
+        if self.game.current_player == bot_color:
             await asyncio.sleep(0.3)  # Brief pause for human realism
-            move = self.bot.select_move(self.game)
+            # Host Apply can leave AI mode and clear the bot during this pause.
+            if not self.is_ai or self.bot is not bot or self.game.game_over:
+                return
+            if self.game.current_player != bot_color:
+                return
+            move = bot.select_move(self.game)
             if move is None:
                 try:
-                    res = self.game.pass_turn(self.bot.color)
+                    res = self.game.pass_turn(bot_color)
                     state = self.get_state_payload()
-                    state["last_action"] = {"action": "pass", "by": self.bot.color, "game_over": res["game_over"]}
+                    state["last_action"] = {"action": "pass", "by": bot_color, "game_over": res["game_over"]}
                     await self.broadcast(state)
                 except ValueError:
                     pass
             else:
                 r, c = move
                 try:
-                    res = self.game.place_stone(r, c, self.bot.color)
+                    res = self.game.place_stone(r, c, bot_color)
                     state = self.get_state_payload()
-                    state["last_action"] = {"action": "move", "captured": res["captured"], "by": self.bot.color}
+                    state["last_action"] = {"action": "move", "captured": res["captured"], "by": bot_color}
                     await self.broadcast(state)
                 except ValueError:
                     pass
