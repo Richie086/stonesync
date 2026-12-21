@@ -297,9 +297,11 @@ class Room:
         bot_color = bot.color
         if self.game.current_player == bot_color:
             await asyncio.sleep(0.3)  # Brief pause for human realism
-            # Host Apply can leave AI mode and clear the bot during this pause.
+            # Host Apply or a side switch can change the bot during this pause.
             if not self.is_ai or self.bot is not bot or self.game.game_over:
                 return
+            self.sync_bot_color()
+            bot_color = bot.color
             if self.game.current_player != bot_color:
                 return
             move = bot.select_move(self.game)

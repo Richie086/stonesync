@@ -352,6 +352,30 @@ def test_switch_side_keeps_disconnected_opponent_reservation():
     run(go())
 
 
+def test_side_switch_during_bot_think_does_not_pass_human_turn():
+    async def go():
+        mgr = RoomManager()
+        host = FakeWS()
+        room, role = await mgr.connect_client(
+            host, "ai-switch-race", "host01", board_size=9, is_ai=True, apply_mode=True
+        )
+        assert role == "B"
+        room.players["host01"] = "W"
+        room.seat_ai_opponent("host01")
+        assert room.bot.color == "B"
+        assert room.game.current_player == "B"
+        task = asyncio.create_task(room.trigger_ai_turn_if_needed())
+        await asyncio.sleep(0.05)
+        room.players["host01"] = "B"
+        room.seat_ai_opponent("host01")
+        assert room.bot.color == "W"
+        await task
+        assert room.game.current_player == "B"
+        assert room.game.last_move is None
+        assert room.game.pass_count == 0
+    run(go())
+
+
 def test_leaving_ai_during_bot_think_does_not_crash():
     async def go():
         mgr = RoomManager()
