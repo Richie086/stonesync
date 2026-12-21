@@ -91,7 +91,8 @@ async def websocket_go_endpoint(
     byoyomi_periods: int = Query(3),
     byoyomi_time_sec: float = Query(30.0),
     fischer_increment_sec: float = Query(5.0),
-    ai_difficulty: str = Query("medium")
+    ai_difficulty: str = Query("medium"),
+    apply_mode: bool = Query(False)
 ):
 
     is_solo = (mode in ("solo", "debug"))
@@ -113,7 +114,8 @@ async def websocket_go_endpoint(
         byoyomi_periods=byoyomi_periods,
         byoyomi_time_sec=byoyomi_time_sec,
         fischer_increment_sec=fischer_increment_sec,
-        ai_difficulty=ai_difficulty
+        ai_difficulty=ai_difficulty,
+        apply_mode=apply_mode
     )
 
 

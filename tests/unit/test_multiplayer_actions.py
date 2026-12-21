@@ -250,11 +250,11 @@ def test_disconnect_frees_seat_for_later_joiners():
     async def go():
         mgr, room, a, b = await two_players()
         await mgr.disconnect_client(b, room)
-        assert "guest2" not in room.players
         c = FakeWS()
         _, role = await mgr.connect_client(c, "r", "guest3", board_size=9)
         assert role == "W"
         assert room.players["guest3"] == "W"
+        assert "guest2" not in room.players
     run(go())
 
 
@@ -268,7 +268,7 @@ def test_host_can_start_ai_game_on_existing_online_room():
 
         host2 = FakeWS()
         room, role = await mgr.connect_client(
-            host2, "stonesync-main", "host01", board_size=9, is_ai=True, ai_difficulty="easy"
+            host2, "stonesync-main", "host01", board_size=9, is_ai=True, ai_difficulty="easy", apply_mode=True
         )
         assert room.is_ai and role == "B"
         assert room.players["bot_stonebot"] == "W"
@@ -296,4 +296,44 @@ def test_ai_switch_to_white_lets_bot_play_black_first():
         assert room.bot.color == "B"
         assert room.game.current_player == "W"
         assert room.game.last_move is not None
+    run(go())
+
+
+def test_host_reconnect_does_not_reset_live_ai_game():
+    async def go():
+        mgr = RoomManager()
+        host = FakeWS()
+        room, _ = await mgr.connect_client(host, "ai-live", "host01", board_size=9, is_ai=True)
+        await send(mgr, host, room, "host01", action="move", r=2, c=2)
+        history_len = len(room.game.history)
+        await mgr.disconnect_client(host, room)
+        host2 = FakeWS()
+        room, role = await mgr.connect_client(host2, "ai-live", "host01", board_size=9, is_ai=False)
+        assert role == "B"
+        assert room.is_ai and room.bot is not None
+        assert len(room.game.history) == history_len
+    run(go())
+
+
+def test_white_reconnect_keeps_color():
+    async def go():
+        mgr, room, a, b = await two_players()
+        await mgr.disconnect_client(b, room)
+        b2 = FakeWS()
+        _, role = await mgr.connect_client(b2, "r", "guest2", board_size=9)
+        assert role == "W"
+        assert room.players["guest2"] == "W"
+        assert room.players["host01"] == "B"
+    run(go())
+
+
+def test_switching_back_to_online_reseats_connected_opponent():
+    async def go():
+        mgr, room, a, b = await two_players()
+        await mgr.connect_client(a, "r", "host01", board_size=9, is_ai=True, apply_mode=True)
+        assert room.is_ai and "guest2" not in room.players
+        await mgr.connect_client(a, "r", "host01", board_size=9, apply_mode=True)
+        assert not room.is_ai
+        assert room.players.get("guest2") in ("B", "W")
+        assert b in room.connections
     run(go())

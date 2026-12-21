@@ -55,6 +55,7 @@ class Room:
         self.lock = asyncio.Lock()
         self.chat_history: list = []
         self.host_id: Optional[str] = None
+        self.last_roles: Dict[str, str] = {}
         self.is_paused: bool = False
         self.password: Optional[str] = None
         self.is_private: bool = False
@@ -84,6 +85,7 @@ class Room:
             self.players[human_id] = "B"
         bot_color = "W" if human_color == "B" else "B"
         self.players["bot_stonebot"] = bot_color
+        self.last_roles[human_id] = human_color
         self.player_names["bot_stonebot"] = f"StoneBot ({self.ai_difficulty.capitalize()})"
         if self.bot:
             self.bot.color = bot_color
@@ -132,6 +134,7 @@ class Room:
             self.bot = None
             if self.players.get(host_id) not in ("B", "W"):
                 self.players[host_id] = "B"
+            self.reseat_connected_players()
 
         self.game.reset(
             board_size=self.game.board_size,
@@ -147,6 +150,29 @@ class Room:
         self._cached_eval_move_count = -1
         return True
 
+    def _live_player_ids(self) -> set:
+        return set(self.connections.values())
+
+    def release_disconnected_seats(self, keep_player_id: Optional[str] = None):
+        """Drop seats held by players who are no longer connected."""
+        live = self._live_player_ids()
+        if keep_player_id:
+            live.add(keep_player_id)
+        for pid in list(self.players):
+            if pid != "bot_stonebot" and pid not in live:
+                self.players.pop(pid, None)
+
+    def reseat_connected_players(self):
+        """Give still-connected humans a seat when one is free."""
+        for pid in list(dict.fromkeys(self.connections.values())):
+            if pid not in self.players:
+                self.register_player(pid)
+
+    def _remember_role(self, player_id: str, role: str) -> str:
+        if role in ("B", "W"):
+            self.last_roles[player_id] = role
+        return role
+
     def register_player(self, player_id: str, preferred_color: Optional[str] = None, name: Optional[str] = None) -> str:
         """Assign role ('B', 'W', or 'observer') to player_id, swapping roles if necessary."""
         if name:
@@ -156,6 +182,9 @@ class Room:
 
         if not self.host_id:
             self.host_id = player_id
+
+        # Keep this player's seat during reconnect, but free abandoned seats.
+        self.release_disconnected_seats(keep_player_id=player_id)
 
         if preferred_color in ('B', 'W'):
             other_occupant = None
@@ -169,26 +198,41 @@ class Room:
             if other_occupant and old_color in ('B', 'W'):
                 self.players[player_id] = preferred_color
                 self.players[other_occupant] = old_color
-                return preferred_color
+                return self._remember_role(player_id, preferred_color)
             elif not other_occupant:
                 self.players[player_id] = preferred_color
-                return preferred_color
+                return self._remember_role(player_id, preferred_color)
             else:
                 opposite = 'W' if preferred_color == 'B' else 'B'
                 self.players[player_id] = preferred_color
                 self.players[other_occupant] = opposite
-                return preferred_color
+                self._remember_role(other_occupant, opposite)
+                return self._remember_role(player_id, preferred_color)
 
         if player_id in self.players:
-            return self.players[player_id]
+            return self._remember_role(player_id, self.players[player_id])
+
+        # Returning players keep their previous color when that seat is free.
+        previous = self.last_roles.get(player_id)
+        if previous in ("B", "W") and previous not in self.players.values():
+            self.players[player_id] = previous
+            return self._remember_role(player_id, previous)
 
         assigned_colors = set(self.players.values())
         if 'B' not in assigned_colors:
             self.players[player_id] = 'B'
-            return 'B'
+            return self._remember_role(player_id, 'B')
         elif 'W' not in assigned_colors:
             self.players[player_id] = 'W'
-            return 'W'
+            return self._remember_role(player_id, 'W')
+        elif player_id == self.host_id and previous in ("B", "W"):
+            # Host can reclaim the previous seat from a non-host occupant.
+            for pid, color in list(self.players.items()):
+                if color == previous and pid != "bot_stonebot" and pid != player_id:
+                    self.players.pop(pid, None)
+                    self.players[player_id] = previous
+                    return self._remember_role(player_id, previous)
+            return 'observer'
         else:
             return 'observer'
 
@@ -235,13 +279,7 @@ class Room:
                 logger.warning(f"Error broadcasting to client: {e}")
                 disconnected.append(ws)
         for ws in disconnected:
-            player_id = self.connections.pop(ws, None)
-            if (
-                player_id
-                and player_id != "bot_stonebot"
-                and player_id not in self.connections.values()
-            ):
-                self.players.pop(player_id, None)
+            self.connections.pop(ws, None)
 
     async def trigger_ai_turn_if_needed(self):
         if not self.is_ai or not self.bot or self.game.game_over:
@@ -325,7 +363,8 @@ class RoomManager:
         byoyomi_periods: int = 3,
         byoyomi_time_sec: float = 30.0,
         fischer_increment_sec: float = 5.0,
-        ai_difficulty: str = 'medium'
+        ai_difficulty: str = 'medium',
+        apply_mode: bool = False
     ) -> Tuple[Room, str]:
         await websocket.accept()
         room = self.get_or_create_room(
@@ -347,16 +386,23 @@ class RoomManager:
         # starting "vs AI" on the default room actually seats StoneBot.
 
         async with room.lock:
-            role = room.register_player(player_id, name=player_name)
             room.connections[websocket] = player_id
+            role = room.register_player(player_id, name=player_name)
             if player_id == room.host_id:
-                room.apply_host_mode(
-                    host_id=player_id,
-                    is_solo=is_solo,
-                    is_ai=is_ai,
-                    is_debug=is_debug,
-                    ai_difficulty=ai_difficulty,
-                )
+                # Reloads and reconnects must not rewrite a live room. Only an
+                # explicit Apply/Rejoin from the host changes mode and resets.
+                if apply_mode:
+                    room.apply_host_mode(
+                        host_id=player_id,
+                        is_solo=is_solo,
+                        is_ai=is_ai,
+                        is_debug=is_debug,
+                        ai_difficulty=ai_difficulty,
+                    )
+                elif room.bot and ai_difficulty:
+                    room.ai_difficulty = ai_difficulty.lower()
+                    room.bot.difficulty = room.ai_difficulty
+                    room.player_names["bot_stonebot"] = f"StoneBot ({room.ai_difficulty.capitalize()})"
                 role = room.players.get(player_id, role)
 
         sync_payload = room.get_state_payload()
@@ -370,13 +416,7 @@ class RoomManager:
 
     async def disconnect_client(self, websocket: WebSocket, room: Room):
         async with room.lock:
-            player_id = room.connections.pop(websocket, None)
-            if (
-                player_id
-                and player_id != "bot_stonebot"
-                and player_id not in room.connections.values()
-            ):
-                room.players.pop(player_id, None)
+            room.connections.pop(websocket, None)
             await room.broadcast(room.get_state_payload())
 
     async def handle_message(self, websocket: WebSocket, room: Room, player_id: str, raw_text: str):
